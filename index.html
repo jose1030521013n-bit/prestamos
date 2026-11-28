@@ -117,10 +117,11 @@
   .lateral, .principal { display: contents; }
   .principal > header { order: 1; }
   .principal > .dashboard { order: 2; }
-  .lateral > .c-config { order: 3; }
-  .lateral > .c-nuevo { order: 4; }
-  .principal > .c-resumen { order: 5; }
-  .principal > .c-lista { order: 6; }
+  .principal > .c-hoy { order: 3; }
+  .lateral > .c-config { order: 4; }
+  .lateral > .c-nuevo { order: 5; }
+  .principal > .c-resumen { order: 6; }
+  .principal > .c-lista { order: 7; }
 
   @media (min-width: 960px) {
     .layout { display: grid; grid-template-columns: 350px 1fr; gap: 22px; align-items: start; }
@@ -299,6 +300,23 @@
   .fecha-fila span { font-size: 0.78rem; font-weight: 700; min-width: 62px; color: var(--text-muted); }
   .fecha-fila input { flex: 1; }
 
+  /* ---------- Cobros de hoy ---------- */
+  .fila-hoy { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 12px 14px; margin-bottom: 10px; border-radius: 14px; border: 1px solid var(--border); border-left: 5px solid var(--warn); background: color-mix(in srgb, var(--bg-alt) 90%, transparent); }
+  .fila-hoy.atrasado { border-left-color: var(--danger); }
+  .fila-hoy .info b { font-size: 0.98rem; }
+  .fila-hoy .info small { display: block; color: var(--text-muted); font-size: 0.74rem; margin-top: 2px; }
+  .fila-hoy .monto { font-size: 1.2rem; font-weight: 800; text-align: right; }
+  .fila-hoy .acc { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag-atraso { color: var(--danger); font-weight: 700; }
+
+  /* ---------- Ventana de historial ---------- */
+  .modal { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.65); backdrop-filter: blur(4px); align-items: center; justify-content: center; padding: 14px; }
+  .modal-box { background: var(--card); color: var(--text); border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 18px; padding: 18px; width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto; }
+  .modal-box h3 { margin: 0 0 4px; font-size: 1.2rem; }
+  .hist-tabla { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 10px; }
+  .hist-tabla th, .hist-tabla td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); }
+  .hist-tabla th { color: var(--text-muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: .05em; }
+
   /* ---------- Reporte de impresión ---------- */
   #reporteImprimir { display: none; }
   @media print {
@@ -464,6 +482,13 @@
     <div class="stat proyeccion"><div class="label">Proyección al finalizar todos los cobros</div><div class="valor" id="statProyeccion">$0</div></div>
   </div>
 
+  <!-- ===== COBROS DE HOY ===== -->
+  <div class="card c-hoy">
+    <h2>🔔 Cobros de hoy</h2>
+    <div class="resumen-mes" id="resumenHoy"></div>
+    <div id="listaHoy"></div>
+  </div>
+
   <!-- ===== RESUMEN POR MES ===== -->
   <div class="card c-resumen">
     <h2>📅 Resumen por mes</h2>
@@ -475,7 +500,11 @@
   <div class="card c-lista">
     <div class="acciones-lista">
       <h2 style="margin:0;">📋 Préstamos</h2>
-      <button class="secundario" id="btnImprimir">🖨 Imprimir reporte</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="secundario chica" id="btnImprimir">🖨 Imprimir</button>
+        <button class="secundario chica" id="btnExcel">⬇ Excel (CSV)</button>
+        <button class="secundario chica" id="btnRespaldo">💾 Respaldo</button>
+      </div>
     </div>
 
     <div id="listaPrestamos"></div>
@@ -499,6 +528,14 @@
     </thead>
     <tbody id="reporteTbody"></tbody>
   </table>
+</div>
+
+<!-- ===== HISTORIAL POR CLIENTE (ventana) ===== -->
+<div id="modalHist" class="modal" style="display:none;">
+  <div class="modal-box">
+    <div style="display:flex; justify-content:flex-end; margin-bottom:8px;"><button class="chica secundario" id="cerrarHist" type="button">✕ Cerrar</button></div>
+    <div id="contenidoHist"></div>
+  </div>
 </div>
 
 <script type="module">
@@ -716,7 +753,8 @@ function calcularPrestamo(p) {
   const cuota = totalAPagar / numCuotas;
   const totalMultas = p.multas.reduce((s, m) => s + m.monto, 0);
   const diasPagados = p.dias.filter(d => d.pagado).length;
-  const montoCobrado = diasPagados * cuota;
+  const montoCobrado = p.dias.reduce((s, d) => s + (d.pagado ? cuota : Math.min(Number(d.abono) || 0, cuota)), 0);
+  const avance = totalAPagar > 0 ? montoCobrado / totalAPagar : 0;
   const deudaTotal = totalAPagar + totalMultas;
   const finalizado = diasPagados === numCuotas || !!p.renovado;
   // Si el préstamo está pagado, la deuda es 0 (se asume que las multas también se cobraron)
@@ -726,7 +764,7 @@ function calcularPrestamo(p) {
   const fechaFin = p.dias[p.dias.length - 1].fecha;
   return {
     ganancia, totalAPagar, cuota, totalMultas, diasPagados, numCuotas, montoCobrado,
-    deudaTotal, deudaPendiente, finalizado, diasVencidos, fechaFin,
+    deudaTotal, deudaPendiente, finalizado, diasVencidos, fechaFin, avance,
     fechaPago: p.fechaPago || null
   };
 }
@@ -938,6 +976,226 @@ document.getElementById('btnImprimir').addEventListener('click', () => {
   window.print();
 });
 
+
+/* ============================================================
+   COBROS DE HOY · ABONOS · WHATSAPP · MULTAS SUGERIDAS · HISTORIAL · EXPORTAR
+   ============================================================ */
+const dd = iso => new Date(iso + 'T00:00:00').toLocaleDateString('es-CO');
+
+// Lo que el cliente debe pagar YA (cuotas que vencen hoy o están atrasadas, menos abonos parciales)
+function montoVencido(p) {
+  const c = calcularPrestamo(p);
+  const hoy = hoyLocal();
+  return p.dias.filter(d => !d.pagado && d.fecha <= hoy)
+    .reduce((s, d) => s + Math.max(c.cuota - (Number(d.abono) || 0), 0), 0);
+}
+
+function telefonoWA(cel) {
+  let d = String(cel || '').replace(/\D/g, '');
+  if (d.length === 10) d = '57' + d;   // Colombia
+  return d;
+}
+
+function abrirWhatsApp(p) {
+  const tel = telefonoWA(p.celular);
+  if (!tel) { alert('Este cliente no tiene número de celular registrado.'); return; }
+  const c = calcularPrestamo(p);
+  const hoy = hoyLocal();
+  const nombre = (p.cliente || '').trim().split(/\s+/)[0];
+  const debe = Math.round(montoVencido(p));
+  const atrasadas = p.dias.filter(d => !d.pagado && d.fecha < hoy).length;
+  let msg;
+  if (debe > 0) {
+    msg = `Hola ${nombre}, te escribo para recordarte que hoy tienes pendiente ${fmt(debe)}` +
+      (atrasadas > 0 ? ` (incluye ${atrasadas} cuota${atrasadas === 1 ? '' : 's'} atrasada${atrasadas === 1 ? '' : 's'})` : '') +
+      `. ¿A qué hora puedo pasar por el pago? 🙏`;
+  } else {
+    const prox = p.dias.find(d => !d.pagado);
+    msg = `Hola ${nombre}, te recuerdo que tu próxima cuota es de ${fmt(c.cuota)}` + (prox ? ` el ${dd(prox.fecha)}` : '') + `. ¡Gracias!`;
+  }
+  window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(msg), '_blank');
+}
+
+// Aplica un abono a las cuotas más antiguas pendientes (completa una y pasa a la siguiente)
+function aplicarAbonoA(p, monto) {
+  const c = calcularPrestamo(p);
+  const hoy = hoyLocal();
+  let resto = monto;
+  for (const d of p.dias) {
+    if (d.pagado || resto <= 0) continue;
+    const falta = c.cuota - (Number(d.abono) || 0);
+    if (resto >= falta - 1) { d.pagado = true; d.fechaPago = hoy; delete d.abono; resto -= falta; }
+    else { d.abono = (Number(d.abono) || 0) + resto; resto = 0; }
+  }
+  if (p.dias.every(x => x.pagado) && !p.fechaPago) p.fechaPago = hoy;
+  guardarEstado(); render();
+}
+
+function pedirAbono(p) {
+  const c = calcularPrestamo(p);
+  if (c.finalizado) return;
+  const sug = Math.round(montoVencido(p) || c.cuota);
+  const txt = prompt(`Abono de ${p.cliente}\n\nValor de una cuota: ${fmt(c.cuota)}\nSe aplica primero a la cuota más antigua pendiente.\n\n¿Cuánto abonó?`, String(sug));
+  if (txt === null) return;
+  const monto = Number(txt.replace(/[^\d.]/g, ''));
+  if (!monto || monto <= 0) { alert('Valor de abono inválido.'); return; }
+  aplicarAbonoA(p, monto);
+}
+
+// Marca como pagada completa la cuota vencida más antigua
+function pagarCuotaVencida(p) {
+  const hoy = hoyLocal();
+  const d = p.dias.find(x => !x.pagado && x.fecha <= hoy);
+  if (!d) return;
+  d.pagado = true; d.fechaPago = hoy; delete d.abono;
+  if (p.dias.every(x => x.pagado) && !p.fechaPago) p.fechaPago = hoy;
+  guardarEstado(); render();
+}
+
+// Multas sugeridas: cuotas vencidas que todavía no tienen multa
+function cuotasSinMulta(p) {
+  const hoy = hoyLocal();
+  return p.dias.filter(d => !d.pagado && d.fecha < hoy && !p.multas.some(m => m.cuotaFecha === d.fecha));
+}
+function sugerirMulta(p) {
+  const lista = cuotasSinMulta(p);
+  if (lista.length === 0) { alert('No hay cuotas vencidas sin multa.'); return; }
+  const c = calcularPrestamo(p);
+  const d = lista[0];
+  const txt = prompt(`Multa sugerida para ${p.cliente}\nCuota vencida del ${dd(d.fecha)} (${lista.length} sin multa en total).\n\nValor de la multa (por defecto, una cuota):`, String(Math.round(c.cuota)));
+  if (txt === null) return;
+  const monto = Number(txt.replace(/[^\d.]/g, ''));
+  if (!monto || monto <= 0) { alert('Valor de multa inválido.'); return; }
+  p.multas.push({ fecha: hoyLocal(), monto, motivo: 'Cuota vencida del ' + dd(d.fecha), cuotaFecha: d.fecha });
+  guardarEstado(); render();
+}
+
+function dibujarCobrosHoy() {
+  const hoy = hoyLocal();
+  const filas = [];
+  estado.prestamos.forEach(p => {
+    const c = calcularPrestamo(p);
+    if (c.finalizado) return;
+    const debidas = p.dias.filter(d => !d.pagado && d.fecha <= hoy);
+    if (debidas.length === 0) return;
+    const venc = debidas.filter(d => d.fecha < hoy).length;
+    filas.push({ p, monto: montoVencido(p), venc, hoyN: debidas.length - venc, sinMulta: cuotasSinMulta(p).length });
+  });
+  filas.sort((a, b) => b.venc - a.venc || b.monto - a.monto);
+
+  const total = filas.reduce((s, f) => s + f.monto, 0);
+  const conAtraso = filas.filter(f => f.venc > 0).length;
+  document.getElementById('resumenHoy').innerHTML = `
+    <div>Clientes por cobrar<span>${filas.length}</span></div>
+    <div>Total a cobrar (hoy + atrasado)<span>${fmt(total)}</span></div>
+    <div>Con atraso<span style="color:var(--danger)">${conAtraso}</span></div>`;
+
+  const cont = document.getElementById('listaHoy');
+  if (filas.length === 0) {
+    cont.innerHTML = '<div class="vacio">🎉 No tienes cobros pendientes para hoy.</div>';
+    cont.onclick = null;
+    return;
+  }
+  cont.innerHTML = filas.map(f => {
+    const p = f.p;
+    const partes = [];
+    if (f.venc > 0) partes.push(`<span class="tag-atraso">${f.venc} atrasada${f.venc === 1 ? '' : 's'}</span>`);
+    if (f.hoyN > 0) partes.push('vence hoy');
+    return `<div class="fila-hoy ${f.venc > 0 ? 'atrasado' : ''}">
+      <div class="info"><b>${esc(p.cliente)}</b>
+        <small>📱 ${esc(p.celular) || 'Sin celular'} · ${etiquetaModalidad(p.modalidad)} · ${partes.join(' · ')}</small></div>
+      <div class="monto">${fmt(f.monto)}</div>
+      <div class="acc">
+        <button class="chica ok" data-hoy="pago" data-id="${p.id}">✅ Pagó cuota</button>
+        <button class="chica" data-hoy="abono" data-id="${p.id}">💵 Abono</button>
+        <button class="chica secundario" data-hoy="wa" data-id="${p.id}">📲 Cobrar</button>
+        ${f.sinMulta > 0 ? `<button class="chica peligro" data-hoy="multa" data-id="${p.id}">⚠ Multa sugerida (${f.sinMulta})</button>` : ''}
+        <button class="chica secundario" data-hoy="hist" data-id="${p.id}">📊</button>
+      </div></div>`;
+  }).join('');
+  cont.onclick = e => {
+    const b = e.target.closest('[data-hoy]');
+    if (!b) return;
+    const p = estado.prestamos.find(x => x.id === b.dataset.id);
+    if (!p) return;
+    const a = b.dataset.hoy;
+    if (a === 'pago') pagarCuotaVencida(p);
+    else if (a === 'abono') pedirAbono(p);
+    else if (a === 'wa') abrirWhatsApp(p);
+    else if (a === 'multa') sugerirMulta(p);
+    else if (a === 'hist') mostrarHistorial(p);
+  };
+}
+
+/* ---------- Historial por cliente (misma cédula, o mismo nombre si no hay cédula) ---------- */
+function mostrarHistorial(p) {
+  const clave = x => (x.cedula && x.cedula.trim()) ? 'c:' + x.cedula.trim() : 'n:' + String(x.cliente).trim().toLowerCase();
+  const k = clave(p);
+  const todos = estado.prestamos.filter(x => clave(x) === k).sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
+
+  let prestado = 0, gananciaCobrada = 0, multasN = 0, multasV = 0, aTiempo = 0, tarde = 0, atrasadas = 0, deuda = 0;
+  todos.forEach(x => {
+    const c = calcularPrestamo(x);
+    prestado += x.monto;
+    gananciaCobrada += c.ganancia * c.avance;
+    multasN += x.multas.length;
+    multasV += c.totalMultas;
+    if (!c.finalizado) { atrasadas += c.diasVencidos; deuda += Math.max(c.deudaPendiente, 0); }
+    x.dias.forEach(d => {
+      if (d.pagado && d.fechaPago) { if (d.fechaPago <= d.fecha) aTiempo++; else tarde++; }
+    });
+  });
+  const puntualidad = (aTiempo + tarde) > 0 ? Math.round(aTiempo * 100 / (aTiempo + tarde)) + '%' : 'sin datos aún';
+
+  const filas = todos.map(x => {
+    const c = calcularPrestamo(x);
+    const est = x.renovado ? 'Renovado' : (c.finalizado ? 'Pagado' : 'Activo');
+    return `<tr><td>${dd(x.fechaInicio)}</td><td>${fmt(x.monto)}</td><td>${etiquetaModalidad(x.modalidad)}</td><td>${est}</td><td>${fmt(Math.max(c.deudaPendiente, 0))}</td></tr>`;
+  }).join('');
+
+  document.getElementById('contenidoHist').innerHTML = `
+    <h3>📊 ${esc(p.cliente)}</h3>
+    <div style="color:var(--text-muted); font-size:0.8rem;">CC ${esc(p.cedula) || '—'} · 📱 ${esc(p.celular) || 'Sin celular'}</div>
+    <div class="resumen-mes" style="margin-top:14px;">
+      <div>Préstamos<span>${todos.length}</span></div>
+      <div>Total prestado<span>${fmt(prestado)}</span></div>
+      <div>Ganancia cobrada<span>${fmt(gananciaCobrada)}</span></div>
+      <div>Puntualidad<span>${puntualidad}</span></div>
+      <div>Multas<span>${multasN} · ${fmt(multasV)}</span></div>
+      <div>Cuotas atrasadas hoy<span style="color:var(--danger)">${atrasadas}</span></div>
+      <div>Deuda pendiente<span>${fmt(deuda)}</span></div>
+    </div>
+    <table class="hist-tabla"><thead><tr><th>Inicio</th><th>Monto</th><th>Cobro</th><th>Estado</th><th>Pendiente</th></tr></thead><tbody>${filas}</tbody></table>
+    <div style="color:var(--text-muted); font-size:0.7rem; margin-top:10px;">La puntualidad se calcula con las cuotas pagadas desde que se activó este registro de fechas de pago; las anteriores no cuentan.</div>`;
+  document.getElementById('modalHist').style.display = 'flex';
+}
+document.getElementById('cerrarHist').addEventListener('click', () => { document.getElementById('modalHist').style.display = 'none'; });
+document.getElementById('modalHist').addEventListener('click', e => { if (e.target.id === 'modalHist') e.target.style.display = 'none'; });
+
+/* ---------- Exportar copia de respaldo ---------- */
+function descargarArchivo(nombre, contenido, tipo) {
+  const blob = new Blob([contenido], { type: tipo });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+document.getElementById('btnExcel').addEventListener('click', () => {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const enc = ['Cliente','Cédula','Celular','Dirección','Monto','Interés %','Ganancia','Forma de cobro','Inicio','Fin','Cuotas pagadas','Cuotas totales','Multas','Deuda pendiente','Estado'];
+  const filas = estado.prestamos.map(p => {
+    const c = calcularPrestamo(p);
+    return [p.cliente, p.cedula, p.celular, p.direccion, Math.round(p.monto), p.interes, Math.round(c.ganancia),
+      etiquetaModalidad(p.modalidad), p.fechaInicio, c.fechaFin, c.diasPagados, c.numCuotas, Math.round(c.totalMultas),
+      Math.round(Math.max(c.deudaPendiente, 0)), p.renovado ? 'Renovado' : (c.finalizado ? 'Pagado' : 'Activo')].map(q).join(';');
+  });
+  descargarArchivo('prestamos_' + hoyLocal() + '.csv', '\uFEFF' + [enc.map(q).join(';'), ...filas].join('\r\n'), 'text/csv;charset=utf-8');
+});
+document.getElementById('btnRespaldo').addEventListener('click', () => {
+  descargarArchivo('respaldo_prestamos_' + hoyLocal() + '.json', JSON.stringify({ exportado: new Date().toISOString(), ...estado }, null, 2), 'application/json');
+});
+
 /* ============================================================
    RENDER PRINCIPAL
    ============================================================ */
@@ -1005,8 +1263,11 @@ function crearTarjetaPrestamo(p) {
           : (c.finalizado
             ? `<button class="chica secundario" data-accion="reabrir" data-id="${p.id}">↩ Reabrir préstamo</button>`
             : `<button class="chica ok" data-accion="pagar" data-id="${p.id}">✅ Marcar como pagado</button>
+               <button class="chica" data-accion="abono" data-id="${p.id}">💵 Abono</button>
+               <button class="chica secundario" data-accion="cobrar-wa" data-id="${p.id}">📲 Cobrar</button>
                <button class="chica" data-accion="renovar" data-id="${p.id}">🔄 Renovar</button>
                <button class="chica peligro" data-accion="multa" data-id="${p.id}">⚠ Aplicar multa</button>`)}
+        <button class="chica secundario" data-accion="historial" data-id="${p.id}">📊 Historial</button>
         <button class="chica secundario" data-accion="borrar" data-id="${p.id}">🗑 Eliminar (error de digitación)</button>
       </div>
     </div>
@@ -1022,10 +1283,12 @@ function crearTarjetaPrestamo(p) {
     chip.className = clase;
     const fechaCorta = new Date(d.fecha + 'T00:00:00').toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit' });
     const etiqueta = p.modalidad === 'diario' ? `Día ${idx + 1}` : (p.dias.length > 1 ? `Cuota ${idx + 1}` : 'Pago único');
-    chip.innerHTML = `<span class="num">${etiqueta}</span>${fechaCorta}`;
+    chip.innerHTML = `<span class="num">${etiqueta}</span>${fechaCorta}${(!d.pagado && d.abono) ? '<span class="num" style="color:var(--warn)">abonó ' + fmt(d.abono) + '</span>' : ''}`;
     chip.addEventListener('click', () => {
       if (p.renovado) return; // préstamo renovado: sus cuotas quedan congeladas
       d.pagado = !d.pagado;
+      if (d.pagado) d.fechaPago = hoyLocal(); else delete d.fechaPago;
+      delete d.abono;
       // Si con este clic quedaron todas pagadas, guardamos la fecha de cierre; si no, la quitamos
       if (p.dias.every(x => x.pagado)) {
         if (!p.fechaPago) p.fechaPago = hoyLocal();
@@ -1053,7 +1316,7 @@ function render() {
 
   estado.prestamos.forEach(p => {
     const c = calcularPrestamo(p);
-    const avance = c.diasPagados / c.numCuotas;
+    const avance = c.avance;
     if (p.renovado) {
       // Renovado: solo cuenta el interés cobrado hasta la renovación; su capital pendiente pasó al préstamo nuevo
       gananciasCobradas += c.ganancia * avance;
@@ -1074,6 +1337,7 @@ function render() {
   document.getElementById('statCapitalTotal').textContent = fmt(capitalTotal);
   document.getElementById('statMovimiento').textContent = fmt(capitalEnMovimiento);
   document.getElementById('statProyeccion').textContent = fmt(proyeccion);
+  dibujarCobrosHoy();
 
   // --- Lista de aportes y retiros ---
   document.getElementById('listaMov').innerHTML = ajustes.length === 0
@@ -1182,6 +1446,9 @@ function render() {
       e.stopPropagation();
       const id = btn.dataset.id;
       const prestamo = estado.prestamos.find(x => x.id === id);
+      if (btn.dataset.accion === 'abono') { pedirAbono(prestamo); }
+      if (btn.dataset.accion === 'cobrar-wa') { abrirWhatsApp(prestamo); }
+      if (btn.dataset.accion === 'historial') { mostrarHistorial(prestamo); }
       if (btn.dataset.accion === 'multa') {
         // Valor por defecto de la multa = valor de una cuota (ej: si paga 20.000 diarios, la multa es 20.000)
         const cuotaMulta = Math.round(calcularPrestamo(prestamo).cuota) || MONTO_MULTA;
@@ -1203,7 +1470,7 @@ function render() {
       }
       if (btn.dataset.accion === 'pagar') {
         if (confirm(`¿Confirmas que ${prestamo.cliente} pagó el total?`)) {
-          prestamo.dias.forEach(d => d.pagado = true);
+          prestamo.dias.forEach(d => { if (!d.pagado) d.fechaPago = hoyLocal(); d.pagado = true; delete d.abono; });
           prestamo.fechaPago = hoyLocal();
           guardarEstado(); render();
         }
@@ -1217,7 +1484,7 @@ function render() {
       }
       if (btn.dataset.accion === 'renovar') {
         const cc = calcularPrestamo(prestamo);
-        const capPend = Math.round(prestamo.monto * (1 - cc.diasPagados / cc.numCuotas));
+        const capPend = Math.round(prestamo.monto * (1 - cc.avance));
         const montoTxt = prompt(`Renovar a ${prestamo.cliente}\n\nCapital pendiente que pasa al nuevo préstamo: ${fmt(capPend)}\n(el interés que faltaba por cobrar se perdona)\n\n¿De cuánto es el NUEVO préstamo en total?`, String(capPend));
         if (montoTxt === null) return;
         const nuevoMonto = Number(montoTxt);
