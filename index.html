@@ -888,7 +888,7 @@ function crearTarjetaPrestamo(p) {
             ? `<button class="chica secundario" data-accion="reabrir" data-id="${p.id}">↩ Reabrir préstamo</button>`
             : `<button class="chica ok" data-accion="pagar" data-id="${p.id}">✅ Marcar como pagado</button>
                <button class="chica" data-accion="renovar" data-id="${p.id}">🔄 Renovar</button>
-               <button class="chica peligro" data-accion="multa" data-id="${p.id}">⚠ Aplicar multa ($10.000)</button>`)}
+               <button class="chica peligro" data-accion="multa" data-id="${p.id}">⚠ Aplicar multa</button>`)}
         <button class="chica secundario" data-accion="borrar" data-id="${p.id}">🗑 Eliminar (error de digitación)</button>
       </div>
     </div>
@@ -1084,9 +1084,15 @@ function render() {
       const id = btn.dataset.id;
       const prestamo = estado.prestamos.find(x => x.id === id);
       if (btn.dataset.accion === 'multa') {
+        // Valor por defecto de la multa = valor de una cuota (ej: si paga 20.000 diarios, la multa es 20.000)
+        const cuotaMulta = Math.round(calcularPrestamo(prestamo).cuota) || MONTO_MULTA;
+        const montoTxt = prompt(`Multa para ${prestamo.cliente}\n\nValor de la multa (por defecto, el valor de una cuota: ${fmt(cuotaMulta)}):`, String(cuotaMulta));
+        if (montoTxt === null) return; // canceló
+        const montoMulta = Number(montoTxt.replace(/[^\d.]/g, ''));
+        if (!montoMulta || montoMulta <= 0) { alert('Valor de multa inválido.'); return; }
         const motivo = prompt('Motivo de la multa (opcional):', 'Incumplimiento de pago');
         if (motivo === null) return; // canceló
-        prestamo.multas.push({ fecha: hoyLocal(), monto: MONTO_MULTA, motivo: motivo || 'Incumplimiento' });
+        prestamo.multas.push({ fecha: hoyLocal(), monto: montoMulta, motivo: motivo || 'Incumplimiento' });
         guardarEstado(); render();
       }
       if (btn.dataset.accion === 'quitar-multa') {
