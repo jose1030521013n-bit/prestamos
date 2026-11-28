@@ -288,7 +288,16 @@
     font-weight: 800; font-size: 0.92rem;
   }
   .grupo-titulo:first-child { margin-top: 4px; }
+  .grupo-pagados { border-bottom-color: var(--ok); }
+  .grupo-pagados small { color: var(--ok); }
   .grupo-titulo small { color: var(--text-muted); font-weight: 500; font-size: 0.72rem; }
+
+  /* ---------- Modalidad personalizada ---------- */
+  .panel-pers { margin-top: 16px; padding: 14px; border-radius: 12px; background: var(--accent-soft); border: 1px dashed var(--accent); }
+  .atajos { display: flex; gap: 8px; flex-wrap: wrap; }
+  .fecha-fila { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .fecha-fila span { font-size: 0.78rem; font-weight: 700; min-width: 62px; color: var(--text-muted); }
+  .fecha-fila input { flex: 1; }
 
   /* ---------- Reporte de impresión ---------- */
   #reporteImprimir { display: none; }
@@ -415,12 +424,26 @@
           <option value="quincenal">Quincenal (1 pago, corte 15 o fin de mes)</option>
           <option value="quincenal_doble">Quincenal doble (2 pagos: 15 y 15, un mes)</option>
           <option value="mensual">Mensual (30 a 30)</option>
+          <option value="personalizado">✏️ Personalizado (tú eliges fechas y cuotas)</option>
         </select>
       </div>
       <div>
         <label for="pFecha">Fecha de inicio del préstamo</label>
         <input type="date" id="pFecha">
       </div>
+    </div>
+
+    <div class="panel-pers" id="panelPersonalizado" style="display:none;">
+      <label>Atajos para pago en 1 sola cuota (cuentan desde la fecha de inicio)</label>
+      <div class="atajos">
+        <button type="button" class="chica secundario" data-rapido="dias:1">Mañana</button>
+        <button type="button" class="chica secundario" data-rapido="dias:15">En 15 días</button>
+        <button type="button" class="chica secundario" data-rapido="meses:1">En 1 mes</button>
+        <button type="button" class="chica secundario" data-rapido="meses:2">En 2 meses</button>
+      </div>
+      <label style="margin-top:12px;">Fechas de pago (una por cuota; el total se divide en partes iguales)</label>
+      <div id="fechasPers"></div>
+      <button type="button" class="chica secundario" id="btnAgregarCuota" style="margin-top:8px;">➕ Agregar otra cuota</button>
     </div>
 
     <div class="info-preview" id="previewInfo"></div>
@@ -454,12 +477,6 @@
       <h2 style="margin:0;">📋 Préstamos</h2>
       <button class="secundario" id="btnImprimir">🖨 Imprimir reporte</button>
     </div>
-
-    <div class="filtro-label">Forma de cobro</div>
-    <div class="tabs-meses" id="tabsModalidad"></div>
-
-    <div class="filtro-label">Estado</div>
-    <div class="tabs-meses" id="tabsEstado"></div>
 
     <div id="listaPrestamos"></div>
     <div class="vacio" id="vacioMsg">Aún no has registrado ningún préstamo.</div>
@@ -527,7 +544,8 @@ const GRUPOS = [
   { clave: 'diario',          corto: 'Diarios',       titulo: '📆 Diarios · 24 días' },
   { clave: 'quincenal',       corto: 'Quincenales',   titulo: '🗓 Quincenales · 1 pago' },
   { clave: 'quincenal_doble', corto: 'Dos quincenas', titulo: '🗓 Dos quincenas · 2 pagos' },
-  { clave: 'mensual',         corto: 'Mensuales',     titulo: '📅 Mensuales · 30 a 30' }
+  { clave: 'mensual',         corto: 'Mensuales',     titulo: '📅 Mensuales · 30 a 30' },
+  { clave: 'personalizado',   corto: 'Personalizados', titulo: '✏️ Personalizados · fechas a tu medida' }
 ];
 
 // ajustes = aportes y retiros de capital: { id, fecha, tipo: 'aporte' | 'retiro', monto }
@@ -535,6 +553,7 @@ let estado = { capitalBase: 0, prestamos: [], ajustes: [] };
 let mesSeleccionado = 'todos';
 let filtroEstado = 'todos';        // 'todos' | 'activos' | 'pagados'
 let filtroModalidad = 'todas';     // 'todas' | 'diario' | 'quincenal' | 'quincenal_doble' | 'mensual'
+let pagadosAbierto = true;         // el apartado único de "Pagados" se puede plegar
 const abiertos = new Set();        // ids de préstamos con el detalle desplegado (se mantiene al re-renderizar)
 
 /* ---------- Helpers de fecha en HORA LOCAL (toISOString usa UTC y puede dar "mañana" en la noche) ---------- */
@@ -670,7 +689,10 @@ function proximoCorteMensual(fechaInicioStr) {
   return new Date(y, m, Math.min(d, ultimoDiaSiguiente));
 }
 
-function generarDias(modalidad, fechaInicioStr) {
+function generarDias(modalidad, fechaInicioStr, fechasCustom) {
+  if (modalidad === 'personalizado') {
+    return [...(fechasCustom || [])].sort().map(f => ({ fecha: f, pagado: false }));
+  }
   if (modalidad === 'diario') return generarDiasDiario(fechaInicioStr, DIAS_COBRO_DIARIO);
   if (modalidad === 'quincenal') return generarCortesQuincenales(fechaInicioStr, 1);
   if (modalidad === 'quincenal_doble') return generarCortesQuincenales(fechaInicioStr, 2);
@@ -681,7 +703,7 @@ function generarDias(modalidad, fechaInicioStr) {
 }
 
 function etiquetaModalidad(modalidad) {
-  return { diario: 'Diario', quincenal: 'Quincenal', quincenal_doble: 'Quincenal doble', mensual: 'Mensual' }[modalidad] || modalidad;
+  return { diario: 'Diario', quincenal: 'Quincenal', quincenal_doble: 'Quincenal doble', mensual: 'Mensual', personalizado: 'Personalizado' }[modalidad] || modalidad;
 }
 
 /* ============================================================
@@ -721,7 +743,8 @@ function actualizarPreview() {
 
   if (!monto || !fechaInicio) { preview.style.display = 'none'; return; }
 
-  const dias = generarDias(modalidad, fechaInicio);
+  const dias = generarDias(modalidad, fechaInicio, fechasPers.filter(f => f));
+  if (!dias.length) { preview.style.display = 'none'; return; }
   const ganancia = monto * (interes / 100);
   const totalAPagar = monto + ganancia;
   const cuota = totalAPagar / dias.length;
@@ -735,7 +758,7 @@ function actualizarPreview() {
     const fechas = dias.map(d => new Date(d.fecha + 'T00:00:00').toLocaleDateString('es-CO')).join(' y ');
     lineaCuotas = `${dias.length} pagos de <b>${fmt(cuota)}</b> cada uno, en las fechas: <b>${fechas}</b><br>`;
   } else {
-    lineaCuotas = `Pago único de: <b>${fmt(cuota)}</b><br>`;
+    lineaCuotas = `Pago único de <b>${fmt(cuota)}</b> el <b>${new Date(dias[0].fecha + 'T00:00:00').toLocaleDateString('es-CO')}</b><br>`;
   }
 
   preview.innerHTML = `Ganancia por interés (${interes}%): <b>${fmt(ganancia)}</b><br>Total a pagar por el cliente: <b>${fmt(totalAPagar)}</b><br>${lineaCuotas}Culmina estimado: <b>${fechaFin}</b>`;
@@ -746,6 +769,60 @@ document.getElementById('pInteres').addEventListener('input', actualizarPreview)
 document.getElementById('pFecha').addEventListener('change', actualizarPreview);
 document.getElementById('pModalidad').addEventListener('change', actualizarPreview);
 document.getElementById('pFecha').value = hoyLocal();
+
+/* ============================================================
+   MODALIDAD PERSONALIZADA: el usuario elige fechas y número de cuotas
+   ============================================================ */
+let fechasPers = [];
+const sumarDias = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const f = new Date(y, m - 1, d); f.setDate(f.getDate() + n); return aISO(f); };
+const sumarMeses = (iso, n) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  const ult = new Date(y, m - 1 + n + 1, 0).getDate();
+  return aISO(new Date(y, m - 1 + n, Math.min(d, ult)));
+};
+const baseFechaPers = () => document.getElementById('pFecha').value || hoyLocal();
+
+function dibujarFechasPers() {
+  const cont = document.getElementById('fechasPers');
+  cont.innerHTML = '';
+  fechasPers.forEach((f, i) => {
+    const fila = document.createElement('div');
+    fila.className = 'fecha-fila';
+    const lab = document.createElement('span');
+    lab.textContent = 'Cuota ' + (i + 1);
+    const inp = document.createElement('input');
+    inp.type = 'date';
+    inp.value = f;
+    inp.addEventListener('input', () => { fechasPers[i] = inp.value; actualizarPreview(); });
+    fila.appendChild(lab);
+    fila.appendChild(inp);
+    if (fechasPers.length > 1) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chica secundario'; b.textContent = '✕';
+      b.addEventListener('click', () => { fechasPers.splice(i, 1); dibujarFechasPers(); actualizarPreview(); });
+      fila.appendChild(b);
+    }
+    cont.appendChild(fila);
+  });
+}
+function fijarFechasPers(arr) { fechasPers = arr; dibujarFechasPers(); actualizarPreview(); }
+
+function alternarPanelPers() {
+  const es = document.getElementById('pModalidad').value === 'personalizado';
+  document.getElementById('panelPersonalizado').style.display = es ? 'block' : 'none';
+  if (es && fechasPers.length === 0) fijarFechasPers([sumarDias(baseFechaPers(), 1)]);
+}
+document.getElementById('pModalidad').addEventListener('change', alternarPanelPers);
+
+document.querySelectorAll('[data-rapido]').forEach(btn => btn.addEventListener('click', () => {
+  const [tipo, n] = btn.dataset.rapido.split(':');
+  const base = baseFechaPers();
+  fijarFechasPers([tipo === 'meses' ? sumarMeses(base, Number(n)) : sumarDias(base, Number(n))]);
+}));
+document.getElementById('btnAgregarCuota').addEventListener('click', () => {
+  const ultima = fechasPers.filter(f => f).slice(-1)[0] || baseFechaPers();
+  fijarFechasPers([...fechasPers, sumarDias(ultima, 15)]);
+});
 
 /* ============================================================
    CREAR PRÉSTAMO
@@ -765,10 +842,19 @@ document.getElementById('crearPrestamo').addEventListener('click', () => {
 
   if (!cliente || !monto || !fechaInicio) { alert('Completa al menos nombre, monto y fecha de inicio.'); return; }
 
+  let diasNuevos;
+  if (modalidad === 'personalizado') {
+    if (fechasPers.length === 0 || fechasPers.some(f => !f)) { alert('Completa la fecha de cada cuota.'); return; }
+    if (fechasPers.some(f => f < fechaInicio)) { alert('Ninguna cuota puede tener fecha anterior al inicio del préstamo.'); return; }
+    diasNuevos = generarDias(modalidad, fechaInicio, fechasPers);
+  } else {
+    diasNuevos = generarDias(modalidad, fechaInicio);
+  }
+
   estado.prestamos.push({
     id: Date.now().toString(),
     cliente, cedula, celular, direccion, monto, fechaInicio, modalidad, interes,
-    dias: generarDias(modalidad, fechaInicio),
+    dias: diasNuevos,
     multas: []
   });
 
@@ -780,6 +866,7 @@ document.getElementById('crearPrestamo').addEventListener('click', () => {
   document.getElementById('pMonto').value = '';
   document.getElementById('pInteres').value = INTERES_POR_DEFECTO;
   document.getElementById('previewInfo').style.display = 'none';
+  if (modalidad === 'personalizado') fijarFechasPers([sumarDias(fechaInicio, 1)]);
 
   mesSeleccionado = fechaInicio.slice(0, 7); // salta automáticamente al mes del nuevo préstamo
   filtroModalidad = modalidad;                // y a la forma de cobro del nuevo préstamo, para que lo veas de una
@@ -1036,55 +1123,24 @@ function render() {
     <div>Ganancia esperada<span>${fmt(gananciaMes)}</span></div>
   `;
 
-  // --- Filtro por estado (activo / pagado), sobre los préstamos del mes ---
-  const prestamosMesEstado = prestamosDelMes.filter(p => {
-    if (filtroEstado === 'todos') return true;
-    const fin = calcularPrestamo(p).finalizado;
-    return filtroEstado === 'pagados' ? fin : !fin;
-  });
-
-  // --- Tabs de forma de cobro, con contador (cuenta sobre mes + estado) ---
-  const tabsModalidadDiv = document.getElementById('tabsModalidad');
-  tabsModalidadDiv.innerHTML = '';
-  const opcionesModalidad = [{ clave: 'todas', corto: 'Todas', cuenta: prestamosMesEstado.length }]
-    .concat(GRUPOS.map(g => ({ clave: g.clave, corto: g.corto, cuenta: prestamosMesEstado.filter(p => p.modalidad === g.clave).length })));
-  opcionesModalidad.forEach(o => {
-    const tab = document.createElement('div');
-    tab.className = 'tab-mes' + (filtroModalidad === o.clave ? ' activo' : '');
-    tab.textContent = `${o.corto} (${o.cuenta})`;
-    tab.addEventListener('click', () => { filtroModalidad = o.clave; render(); });
-    tabsModalidadDiv.appendChild(tab);
-  });
-
-  // --- Tabs de estado (Todos / Activos / Pagados) ---
-  const tabsEstadoDiv = document.getElementById('tabsEstado');
-  tabsEstadoDiv.innerHTML = '';
-  [['todos', 'Todos'], ['activos', 'Activos'], ['pagados', 'Pagados ✅']].forEach(([clave, texto]) => {
-    const tab = document.createElement('div');
-    tab.className = 'tab-mes' + (filtroEstado === clave ? ' activo' : '');
-    tab.textContent = texto;
-    tab.addEventListener('click', () => { filtroEstado = clave; render(); });
-    tabsEstadoDiv.appendChild(tab);
-  });
-
-  // --- Lista final: mes + estado + forma de cobro ---
-  const prestamosVisibles = filtroModalidad === 'todas'
-    ? prestamosMesEstado
-    : prestamosMesEstado.filter(p => p.modalidad === filtroModalidad);
-
+  // --- Lista: activos separados por forma de cobro + UN solo apartado de pagados ---
   const lista = document.getElementById('listaPrestamos');
   const vacioMsg = document.getElementById('vacioMsg');
   lista.innerHTML = '';
-  vacioMsg.style.display = prestamosVisibles.length === 0 ? 'block' : 'none';
+  vacioMsg.style.display = prestamosDelMes.length === 0 ? 'block' : 'none';
   vacioMsg.textContent = estado.prestamos.length === 0
     ? 'Aún no has registrado ningún préstamo.'
-    : 'No hay préstamos con estos filtros.';
+    : 'No hay préstamos en este mes.';
 
-  const ordenados = [...prestamosVisibles].sort((a, b) => b.id - a.id);
+  const ordenados = [...prestamosDelMes].sort((a, b) => b.id - a.id);
+  const activos = ordenados.filter(p => !calcularPrestamo(p).finalizado);
+  const fechaCierre = p => p.fechaPago || (p.renovado && p.renovado.fecha) || '';
+  const pagados = ordenados.filter(p => calcularPrestamo(p).finalizado)
+    .sort((a, b) => fechaCierre(b).localeCompare(fechaCierre(a)) || b.id - a.id);
 
-  // Un bloque por forma de cobro, cada uno con su encabezado y subtotales
+  // Activos: un bloque por forma de cobro (diarios, quincenales, mensuales, personalizados...)
   GRUPOS.forEach(g => {
-    const delGrupo = ordenados.filter(p => p.modalidad === g.clave);
+    const delGrupo = activos.filter(p => p.modalidad === g.clave);
     if (delGrupo.length === 0) return;
 
     let prestadoGrupo = 0, porCobrarGrupo = 0;
@@ -1100,6 +1156,18 @@ function render() {
 
     delGrupo.forEach(p => lista.appendChild(crearTarjetaPrestamo(p)));
   });
+
+  // Pagados: un único apartado con todos, sin importar la forma de cobro
+  if (pagados.length > 0) {
+    const prestadoPagados = pagados.reduce((s, p) => s + p.monto, 0);
+    const tituloP = document.createElement('div');
+    tituloP.className = 'grupo-titulo grupo-pagados';
+    tituloP.style.cursor = 'pointer';
+    tituloP.innerHTML = `<span>${pagadosAbierto ? '▾' : '▸'} ✅ Pagados</span><small>${pagados.length} préstamo${pagados.length === 1 ? '' : 's'} · Prestado ${fmt(prestadoPagados)}</small>`;
+    tituloP.addEventListener('click', () => { pagadosAbierto = !pagadosAbierto; render(); });
+    lista.appendChild(tituloP);
+    if (pagadosAbierto) pagados.forEach(p => lista.appendChild(crearTarjetaPrestamo(p)));
+  }
 
   document.querySelectorAll('[data-toggle]').forEach(el => {
     el.addEventListener('click', () => {
@@ -1157,15 +1225,23 @@ function render() {
         const interesTxt = prompt('Interés del nuevo préstamo (%):', String(prestamo.interes));
         if (interesTxt === null) return;
         const nuevoInteres = (interesTxt.trim() === '' || isNaN(Number(interesTxt))) ? prestamo.interes : Number(interesTxt);
+        const hoy = hoyLocal();
+        let diasNuevo;
+        if (prestamo.modalidad === 'personalizado') {
+          const nTxt = prompt('¿En cuántos días paga el nuevo préstamo? (1 = mañana)', '30');
+          if (nTxt === null) return;
+          diasNuevo = [{ fecha: sumarDias(hoy, Math.max(1, parseInt(nTxt, 10) || 30)), pagado: false }];
+        } else {
+          diasNuevo = generarDias(prestamo.modalidad, hoy);
+        }
         const efectivo = nuevoMonto - capPend;
         const lineaEfectivo = efectivo >= 0 ? `Plata nueva que le entregas: ${fmt(efectivo)}` : `El cliente te paga en efectivo: ${fmt(-efectivo)}`;
         if (!confirm(`Se cierra el préstamo actual como RENOVADO y se crea uno nuevo de ${fmt(nuevoMonto)} al ${nuevoInteres}% (${etiquetaModalidad(prestamo.modalidad)}, inicia hoy).\n\n${lineaEfectivo}\n\n¿Confirmas?`)) return;
-        const hoy = hoyLocal();
         const nuevo = {
           id: Date.now().toString(),
           cliente: prestamo.cliente, cedula: prestamo.cedula, celular: prestamo.celular, direccion: prestamo.direccion,
           monto: nuevoMonto, fechaInicio: hoy, modalidad: prestamo.modalidad, interes: nuevoInteres,
-          dias: generarDias(prestamo.modalidad, hoy), multas: [], renovacionDe: prestamo.id
+          dias: diasNuevo, multas: [], renovacionDe: prestamo.id
         };
         prestamo.renovado = { fecha: hoy, nuevoId: nuevo.id, capitalTraspasado: capPend };
         estado.prestamos.push(nuevo);
