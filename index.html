@@ -482,13 +482,6 @@
     <div class="stat proyeccion"><div class="label">Proyección al finalizar todos los cobros</div><div class="valor" id="statProyeccion">$0</div></div>
   </div>
 
-  <!-- ===== COBROS DE HOY ===== -->
-  <div class="card c-hoy">
-    <h2>🔔 Cobros de hoy</h2>
-    <div class="resumen-mes" id="resumenHoy"></div>
-    <div id="listaHoy"></div>
-  </div>
-
   <!-- ===== RESUMEN POR MES ===== -->
   <div class="card c-resumen">
     <h2>📅 Resumen por mes</h2>
@@ -1337,7 +1330,6 @@ function render() {
   document.getElementById('statCapitalTotal').textContent = fmt(capitalTotal);
   document.getElementById('statMovimiento').textContent = fmt(capitalEnMovimiento);
   document.getElementById('statProyeccion').textContent = fmt(proyeccion);
-  dibujarCobrosHoy();
 
   // --- Lista de aportes y retiros ---
   document.getElementById('listaMov').innerHTML = ajustes.length === 0
