@@ -477,7 +477,7 @@
   </header>
 
   <div class="dashboard">
-    <div class="stat disponible"><div class="label">Capital total (con ganancias incluidas)</div><div class="valor" id="statCapitalTotal">$0</div></div>
+    <div class="stat disponible"><div class="label">Dinero en mano (disponible)</div><div class="valor" id="statDisponible">$0</div></div>
     <div class="stat movimiento"><div class="label">Capital en movimiento (por recuperar)</div><div class="valor" id="statMovimiento">$0</div></div>
     <div class="stat proyeccion"><div class="label">Proyección al finalizar todos los cobros</div><div class="valor" id="statProyeccion">$0</div></div>
   </div>
@@ -1327,7 +1327,9 @@ function render() {
   const capitalTotal = capitalBase + netoAjustes + gananciasCobradas;
   const proyeccion = capitalBase + netoAjustes + gananciaTotalProyectada;
 
-  document.getElementById('statCapitalTotal').textContent = fmt(capitalTotal);
+  const dineroEnMano = capitalTotal - capitalEnMovimiento;
+
+  document.getElementById('statDisponible').textContent = fmt(dineroEnMano);
   document.getElementById('statMovimiento').textContent = fmt(capitalEnMovimiento);
   document.getElementById('statProyeccion').textContent = fmt(proyeccion);
 
